@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: "VaultBox"
+abstract: "A header-only C++ library providing forward-secure, replicated, randomized, and rate-less secure storage and transmission, using authenticated encryption and Falcon (fountain) encoding."
+authors:
+  - given-names: "Devharsh"
+    family-names: "Trivedi"
+    name-suffix: "Ph.D., CISSP"
+    email: "devharsh.1592@gmail.com"
+    city: "Washington"
+    region: "D.C."
+    post-code: "20003"
+    country: "US"
+license: "GPL-3.0"
+repository-code: "https://github.com/devharsh/VaultBox"
+url: "https://github.com/devharsh/VaultBox"
+keywords:
+  - "security"
+  - "forward-secure"
+  - "authenticated-encryption"
+  - "fountain-code"
+  - "cpp"
+  - "secure-storage"

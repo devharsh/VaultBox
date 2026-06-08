@@ -65,3 +65,7 @@ The outer layer key for symbols, $K_S$, is forward-securely updated with a hash 
             S_{AE} <- AuthEnc(S, k_{ENC}, k_{HMAC})
         End For
     End For
+
+## Citation
+
+If you use this software, please cite it using the metadata in [CITATION.cff](CITATION.cff).
