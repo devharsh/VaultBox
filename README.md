@@ -3,6 +3,45 @@
 ## Compilation
     g++ -I/usr/local/include -L/usr/local/lib test.cpp lib.cpp -lcryptopp
 
+## Installation via vcpkg
+
+VaultBox is available from a custom vcpkg registry. Add a `vcpkg-configuration.json` next to your project's `vcpkg.json`:
+
+```json
+{
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://github.com/devharsh/vcpkg-registry",
+      "baseline": "af5f479bfba0d8f94873e3dcbd1945900e344b5b",
+      "packages": ["vaultbox"]
+    }
+  ]
+}
+```
+
+Declare the dependency in `vcpkg.json`:
+
+```json
+{
+  "name": "your-app",
+  "version": "0.1.0",
+  "dependencies": ["vaultbox"]
+}
+```
+
+VaultBox is header-only and pulls in Crypto++ automatically. Link it in CMake and include the header:
+
+```cmake
+find_package(cryptopp CONFIG REQUIRED)
+add_executable(main main.cpp)
+target_link_libraries(main PRIVATE cryptopp::cryptopp)
+```
+
+```cpp
+#include <vaultbox/lib.hpp>
+```
+
 ## About
 
 $VaultBox$ is a header-only C++ library to provide forward-secure, replicated, randomized, and rate-less, storage and transmission. We propose three levels of security for data protection.
