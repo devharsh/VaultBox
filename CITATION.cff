@@ -2,7 +2,9 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata from this file."
 type: software
 title: "VaultBox"
-abstract: "A header-only C++ library providing forward-secure, replicated, randomized, and rate-less secure storage and transmission, using authenticated encryption and Falcon (fountain) encoding."
+version: 2.0.0
+date-released: 2026-12-28
+abstract: "A C++ library providing forward-secure, replicated, randomized, and rate-less secure storage and transmission, using authenticated encryption and Falcon (fountain) encoding."
 authors:
   - given-names: "Devharsh"
     family-names: "Trivedi"

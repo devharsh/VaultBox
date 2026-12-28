@@ -37,7 +37,12 @@
 #define delimiter '?'
 #define TAG_SIZE 16
 #define symSize (redundancyFactor * maxAlerts)
-#define logEnable true
+
+// Debug output. It prints the keys and the plain log lines, so it is off by default.
+// To turn it on for a test, build every file with -DlogEnable=true.
+#ifndef logEnable
+#define logEnable false
+#endif
 
 struct vbSymbol {
     std::vector<int> indices;     // used while mixing, empty once the symbol is encrypted

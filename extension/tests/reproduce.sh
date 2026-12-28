@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Builds the published and the patched library in new copies and runs the three test programs with both.
 # Needs: bash, perl, patch, a C++17 compiler, and Crypto++ (set CXXFLAGS and LDFLAGS if it is not in a standard folder).
-# Usage: ./reproduce.sh [sessions]     (default 100; the paper uses 2,000 for tamper, 1,000 for attack, and up to 4,000 for loss)
+# Usage: ./reproduce.sh [sessions] [current]
+#   sessions   default 100; the paper uses 2,000 for tamper, 1,000 for attack, and up to 4,000 for loss
+#   current    test the library in VaultBox/ of this repository in place of the patched copy
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"; runs="${1:-100}"; cxx="${CXX:-g++}"
 work="$(mktemp -d)"; mkdir "$work/published" "$work/patched"
-cp -R "$repo/VaultBox" "$work/published/"; cp -R "$repo/VaultBox" "$work/patched/"
-# The library contains the patch since December 28, 2026, so the published code is made by taking the patch out again.
-fixes="$here/../patch/vaultbox_fixes.patch"
-if grep -q "struct vbReport" "$repo/VaultBox/lib.hpp"; then (cd "$work/published" && patch -s -R -p1 < "$fixes"); else (cd "$work/patched" && patch -s -p1 < "$fixes"); fi
+cp -R "$here/../published/VaultBox" "$work/published/"
+if [ "${2:-}" = current ]; then cp -R "$repo/VaultBox" "$work/patched/"
+else cp -R "$here/../published/VaultBox" "$work/patched/"; (cd "$work/patched" && patch -s -p1 < "$here/../patch/vaultbox_fixes.patch"); fi
 for v in published patched; do                     # logging off; the published reader calls exit(0) when decoding fails, a test needs an exception
     perl -pi -e 's/#define logEnable true/#define logEnable false/; s/#include <random>/#include <random>\n#include <stdexcept>/' "$work/$v/VaultBox/lib.hpp"
     perl -pi -e 's/^(\s*)exit\(0\);/$1throw std::runtime_error("not enough symbols");/' "$work/$v/VaultBox/lib.cpp"

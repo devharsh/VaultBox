@@ -1,34 +1,42 @@
 # VaultBox  [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/devharsh/VaultBox/blob/main/LICENSE)  [![Codacy Badge](https://app.codacy.com/project/badge/Grade/e4df8585b6b645e48ea7b845b0c6a511)](https://www.codacy.com/gh/devharsh/VaultBox/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=devharsh/VaultBox&amp;utm_campaign=Badge_Grade)  [![Build status](https://ci.appveyor.com/api/projects/status/hm8rqm9d1ohooeqa?svg=true)](https://ci.appveyor.com/project/devharsh/vaultbox)
 
 ## Compilation
-    g++ -I/usr/local/include -L/usr/local/lib test.cpp lib.cpp -lcryptopp
+    g++ -std=c++17 -I/usr/local/include -L/usr/local/lib test.cpp lib.cpp -lcryptopp
 
-## Change of keys and symbol format (December 28, 2026)
+Debug output is off by default, because it prints the keys and the plain log lines. To see it in a test, add `-DlogEnable=true` for every file.
 
-The code in this branch differs from release 1.0.0. The reasons, the tests, and a draft paper are in [extension](extension/README.md).
+## Release 2.0.0 (December 28, 2026)
+
+Release 2.0.0 changes the keys and the symbol format. The reasons, the tests, and a draft paper are in [extension](extension/README.md).
 
 - **Update sender and receiver together.** A new receiver cannot read data from an old sender, and an old receiver cannot read data from a new sender.
 - **Change your own key handling too.** The calling program sets the session keys. Call `sessionKey()` once for each purpose at the start of a session and delete the session key before you store the first line, as [test.cpp](VaultBox/test.cpp) does. A program that keeps the session key in memory until the buffer is sent is still open to the attack described in the extension.
 - **Read the results.** `readVaultBox()` and `decryptVaultBox()` now return a `vbReport` with the number of rejected symbols or lines, the missing slots, and the sequence alerts. A changed symbol raises an alert, and decoding goes on without it.
-
-The vcpkg package below is still release 1.0.0 with the old code.
+- **Debug output is off by default.** Release 1.0.0 prints the keys and the plain log lines.
+- **The vcpkg package contains the compiled library.** The package of release 1.0.0 had the header only, and programs did not link.
 
 ## Installation via vcpkg
 
-VaultBox is available from a custom vcpkg registry. Add a `vcpkg-configuration.json` next to your project's `vcpkg.json`:
+VaultBox is available from a custom vcpkg registry. The package was tested on Linux with GCC. Windows with Visual C++ is not supported. Add a `vcpkg-configuration.json` next to your project's `vcpkg.json`:
 
 ```json
 {
+  "default-registry": {
+    "kind": "builtin",
+    "baseline": "VCPKG_COMMIT"
+  },
   "registries": [
     {
       "kind": "git",
       "repository": "https://github.com/devharsh/vcpkg-registry",
-      "baseline": "af5f479bfba0d8f94873e3dcbd1945900e344b5b",
+      "baseline": "REGISTRY_COMMIT",
       "packages": ["vaultbox"]
     }
   ]
 }
 ```
+
+Replace `VCPKG_COMMIT` with a commit of your vcpkg copy (`git -C "$VCPKG_ROOT" rev-parse HEAD`), and `REGISTRY_COMMIT` with the newest commit of the registry (`git ls-remote https://github.com/devharsh/vcpkg-registry HEAD`).
 
 Declare the dependency in `vcpkg.json`:
 
@@ -40,12 +48,12 @@ Declare the dependency in `vcpkg.json`:
 }
 ```
 
-VaultBox is header-only and pulls in Crypto++ automatically. Link it in CMake and include the header:
+The package compiles the library and pulls in Crypto++. Link it in CMake and include the header:
 
 ```cmake
-find_package(cryptopp CONFIG REQUIRED)
+find_package(vaultbox CONFIG REQUIRED)
 add_executable(main main.cpp)
-target_link_libraries(main PRIVATE cryptopp::cryptopp)
+target_link_libraries(main PRIVATE vaultbox::vaultbox)
 ```
 
 ```cpp
@@ -54,7 +62,7 @@ target_link_libraries(main PRIVATE cryptopp::cryptopp)
 
 ## About
 
-$VaultBox$ is a header-only C++ library to provide forward-secure, replicated, randomized, and rate-less, storage and transmission. We propose three levels of security for data protection.
+$VaultBox$ is a C++ library to provide forward-secure, replicated, randomized, and rate-less, storage and transmission. We propose three levels of security for data protection.
 
 (i) To use $VaultBox$ buffer secured by Authenticated Encryption to provide data security at rest.
 
@@ -98,9 +106,9 @@ The outer layer key for symbols, $K_S$, is forward-securely updated with a hash 
 
 ![KeyEvolution](images/KeyEvolution.png)
 
-The text and the figure above describe the schedule of the paper and of release 1.0.0. There, $K_S$ stays in memory until the symbols are sent. The code in this branch derives one key per purpose and deletes $K_S$ before the first message is stored.
+The text and the figure above describe the schedule of the paper and of release 1.0.0. There, $K_S$ stays in memory until the symbols are sent. Release 2.0.0 derives one key per purpose and deletes $K_S$ before the first message is stored.
 
-### Key Generation in This Branch
+### Key Generation in Release 2.0.0
 
     For every session
         K_line <- Hash(K_S | "lines")
