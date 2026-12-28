@@ -1,0 +1,263 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\hypersetup{pdftitle={VaultBox Revisited: Separate Keys and Decoding That Survives Loss and Tampering},pdfauthor={Devharsh Trivedi}}
+\captionsetup{font=small,labelfont=bf}
+\graphicspath{{figures/}}
+\newtheorem{claim}{Claim}
+\newcommand{\KS}{K_S}
+\newcommand{\KM}{K_M}
+\newcommand{\Kline}{K_{\mathrm{line}}}
+\newcommand{\Ksym}{K_{\mathrm{sym}}}
+\newcommand{\Knext}{K_{\mathrm{next}}}
+\newcommand{\cat}{\,\|\,}
+\newcommand{\lab}[1]{\texttt{#1}}
+
+\title{VaultBox Revisited: Separate Keys and Decoding\\ That Survives Loss and Tampering}
+\author{Devharsh Trivedi\\[2pt]
+\small MEC Department, LaGuardia Community College, City University of New York\\
+\small \href{mailto:devharsh.trivedi86@lagcc.cuny.edu}{devharsh.trivedi86@lagcc.cuny.edu} \quad ORCID \href{https://orcid.org/0000-0001-6374-7249}{0000-0001-6374-7249}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+VaultBox protects security logs on their way from a host to a central server. It stores several encrypted copies of each log line in a fixed buffer and sends the buffer as symbols of a rateless code. We test the published design and its C++ prototype in three ways. First, the session key stays in memory until the buffer is sent. A program that takes over the sender in the middle of a session uses this key to rewrite an unsent line. It did so without an alert in 1,000 of 1,000 trials. We derive one key per purpose and delete the session key before the first line is stored. The same attack then raised an alert in all 1,000 trials. Second, one changed symbol stops the prototype, and no line of the session is read. We follow the decoding rule of the VaultBox paper: raise an alert, drop the symbol, and go on. With 23 of 90 symbols changed, the receiver still read 99.3\% of the lines, and no line came out wrong. Third, we measure recovery under random loss. For 10 lines and 90 symbols, plain repetition recovers more sessions than the code, and coding one copy of each line recovers more than coding three. At 25\% loss, the code with three copies needs fewer symbols than repetition only from 300 lines on. The patch, the test programs, and the data are public.
+\end{abstract}
+
+\section{Introduction}
+Intruders change or delete logs to hide what they did. Forward-secure logging answers with keys that change after every entry, so a key that is stolen today does not open or forge the entries of yesterday~\cite{bellareyee,schneierkelsey}. VaultBox~\cite{vaultbox} adds redundancy to this idea. The sender stores several encrypted copies of each log line in a buffer of fixed size, as PillarBox does with single copies~\cite{pillarbox}, and sends the buffer as symbols of a rateless code with authentication, in the style of Falcon codes~\cite{falcon}. The receiver can then rebuild the buffer although some symbols are lost.
+
+This note extends the VaultBox paper. We ask three questions about the published scheme and its C++ prototype:
+\begin{enumerate}[nosep]
+\item What can an intruder do after taking over the sender in the middle of a session?
+\item What does the receiver get when symbols are changed on the way, and not only lost?
+\item How much loss does the code repair, compared with simple repetition?
+\end{enumerate}
+
+\noindent Our contributions are:
+\begin{itemize}[nosep]
+\item We show that lines of the running session are not protected, because one session key serves three purposes (Section~\ref{sec:attack}). We fix this with one key per purpose (Section~\ref{sec:keys}).
+\item We list where the prototype differs from the paper and bring it back in line, so that a changed symbol costs one symbol and not the whole session (Section~\ref{sec:decoding}).
+\item We measure attacks, changed symbols, and loss with the prototype itself (Section~\ref{sec:evaluation}) and derive advice on copies, degrees, and session size (Section~\ref{sec:parameters}).
+\end{itemize}
+
+\section{VaultBox in Brief}
+\label{sec:brief}
+Time is divided into sessions. A session holds up to $n$ log lines, and each line is stored $k$ times, so the buffer has $T=kn$ slots. Let $H$ be a hash function and $\KS$ the session key. Algorithm~2 of the VaultBox paper works as follows.
+\begin{enumerate}[nosep]
+\item At the start of a session, $\KS \leftarrow H(\KS)$ and $\KM \leftarrow \mathrm{KeyGen}(\KS)$.
+\item For each copy of each line, $\KM \leftarrow H(\KM)$. The copy is encrypted and authenticated under keys taken from $\KM$ and stored in a random slot.
+\item At the end of the session, the sender builds $M$ symbols. A symbol is the exclusive or of $d$ random slots. The degree $d$ comes from the robust soliton distribution of LT codes~\cite{lt}. Each symbol, with the list of its slots, is encrypted and authenticated under keys taken from $\KS$.
+\end{enumerate}
+The receiver knows the same keys. It checks each symbol, rebuilds the buffer by peeling, and checks each copy with the key of that copy. Slots that a later session did not overwrite are checked again with their old keys. Each line starts with a sequence number. The receiver raises an alert when a check fails, when a number is missing, or when two copies of a line differ.
+
+The prototype uses $n=10$ lines, $k=3$ copies, and $M=90$ symbols, with AES-128 in CBC mode and HMAC-SHA-256 over the ciphertext.
+
+\section{The Session Key Stays Too Long}
+\label{sec:attack}
+\paragraph{Intruder.} We use the threat model of VaultBox. The sender is honest until the intruder takes full control. From then on, the intruder reads all memory and runs any program on the host. The lines that are stored but not yet sent matter most, since they may show the break-in itself. Definition~2 of the VaultBox paper (immutability) demands that the intruder cannot forge such lines without being detected.
+
+\paragraph{Attack.} Step~3 needs $\KS$, and so does the next session. The sender must therefore keep $\KS$ in memory while it stores lines. But the keys of all copies of the session start from the same $\KS$. The intruder reads $\KS$, runs $\mathrm{KeyGen}$ and the chain of hashes again, and gets the key of every copy of the session. The intruder then decrypts the line that shows the break-in, writes a harmless line with the same sequence number, and encrypts it under the same keys. Every check at the receiver succeeds.
+
+The attack does not reach earlier sessions, because $\KS$ is hashed at every start. Forward security thus holds between sessions and fails inside the running one. PillarBox avoids the problem with two separate key sequences, one for the entries and one for the whole buffer, and deletes each key right after use~\cite{pillarbox}. VaultBox takes both layers from one key, and this ties them together again.
+
+\section{One Key per Purpose}
+\label{sec:keys}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{key_schedule.pdf}
+\caption{Keys of one session. Left: the published schedule derives everything from a session key that must stay in memory. Right: the session key is deleted before the first line is stored.}
+\label{fig:keys}
+\end{figure}
+
+At the start of a session the sender computes three keys from $\KS$, each with its own label, and deletes $\KS$ before it stores the first line (Figure~\ref{fig:keys}):
+\begin{equation*}
+\Kline = H(\KS \cat \lab{lines}),\qquad \Ksym = H(\KS \cat \lab{symbols}),\qquad \Knext = H(\KS \cat \lab{next}).
+\end{equation*}
+$\Kline$ starts the chain of the copies and is deleted after its first use. $\Ksym$ waits for the end of the session. $\Knext$ becomes the session key of the next session. The receiver computes the same keys, and nothing else has to be sent.
+
+\begin{claim}
+Model $H$ and $\mathrm{KeyGen}$ as random functions with outputs of 128 bits. The intruder reads the memory of the sender after copy $r$ is stored and then makes $q$ queries to these functions. The probability of learning $\KS$, $\Kline$, or the key of a copy before copy $r$ is at most about $(r+1)\,q/2^{128}$.
+\end{claim}
+\begin{proof}[Reason]
+The memory holds $\Ksym$, $\Knext$, and the key of copy $r$. The key $\KS$, the key $\Kline$, and the keys of the copies $1,\dots,r-1$ are deleted. These are $r+1$ values, and the intruder has seen only outputs of random functions on them. Such an output says nothing about its input until the input itself is queried. A query hits one of the $r+1$ values with probability of about $(r+1)/2^{128}$, and there are $q$ queries.
+\end{proof}
+To change an earlier copy without its key, the intruder has to forge the message authentication code, which we assume to be infeasible. The claim covers this one point. It is not a proof of the whole scheme.
+
+\paragraph{The newest copy.} The key of copy $r$ stays in memory until the next copy is stored. The intruder can rewrite this single copy. The other copies of the same line then differ from it, and the receiver raises an alert. With $k=1$ this safety net is missing, and the key must be replaced right after use, as in PillarBox.
+
+\paragraph{Keys of the symbols.} The VaultBox paper derives an encryption key and an authentication key from $\KS$. The prototype uses the same 16 bytes as encryption key, initialization vector, and authentication key for all symbols of a session. Two symbols with the same content then look the same on the wire. This happened in 2,467 of 3,000 simulated sessions. We give each symbol a number $i$ and derive its encryption key, its vector, and its authentication key from $\Ksym$, a label, and $i$. The number is sent in the clear. If someone changes it, the check fails. After the change, no two symbols of a session were the same in 3,000 sessions.
+
+The labeled hash stays close to the code of the prototype. A new implementation should use HKDF~\cite{hkdf} for the same purpose.
+
+\section{Decoding That Goes On}
+\label{sec:decoding}
+Table~\ref{tab:differences} compares the paper, the prototype, and our patch. The paper already contains the right rule for a bad symbol. The prototype did not follow it.
+
+\begin{table}[t]
+\centering\small
+\caption{Differences between the VaultBox paper and the published prototype, and what the patch does.}
+\label{tab:differences}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.15\linewidth}>{\raggedright\arraybackslash}p{0.24\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.25\linewidth}@{}}
+\toprule
+ & Paper & Prototype & Patch \\
+\midrule
+Symbol fails its check & Alert, go on with the next symbol & Error, the whole session is lost & As in the paper \\
+List of slots & Inside the encrypted symbol & In the clear, never checked & Inside, one bit per slot \\
+Line length & All lines padded to one size & No padding; for some lengths the mixing loop leaves the memory of the line & Length and zeros in front of the code \\
+Symbol keys & Two keys per session & One value for three uses & Own keys for each symbol \\
+Too few symbols & The receiver collects enough symbols & The program ends and reports success & Returns what it has and lists the missing slots \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The patched receiver works as follows.
+\begin{enumerate}[nosep]
+\item Derive the keys of symbol $i$ from its number and check the symbol. If the check fails, raise an alert and drop the symbol.
+\item Peel: find a symbol with one unknown slot, fill the slot, remove it from all other symbols, and repeat until nothing changes.
+\item Report the slots that are still empty.
+\item Check every filled slot with its own key. If the check fails, raise an alert, drop the copy, and go on.
+\item Check the sequence numbers and compare the copies of each line.
+\end{enumerate}
+Step~1 turns an error into an erasure, which the code can repair. Falcon codes use the same idea~\cite{falcon}. The keys move on for each copy, whether the copy arrives or not, so one bad session does not disturb the next.
+
+The open list of slots deserves attention. We changed one number in the list of one symbol in each of 2,000 sessions. The published receiver accepted the symbol, decoded 3,097 slots to wrong data, and stopped in 900 sessions. A number outside the buffer makes it write outside its memory. The mixing loop has a similar problem: it leaves the memory of the line for 34 of the 66 even line lengths from 8 to 138 characters.
+
+\section{Evaluation}
+\label{sec:evaluation}
+All tests run the functions of the library for encryption, coding, decoding, and checking. The published library is the public repository at commit \texttt{b8c4012}. For the tests we switched its log output off and replaced the call that ends the program by an exception. Loss and changes are simulated and independent.
+
+\subsection{Attacks on the running session}
+Each trial has a session of 10 lines and a second session of 7 lines, so nine slots still hold copies of the first session. The intruder is a program that holds the complete memory of the sender after three to six lines of the second session. It tries every secret it finds, and everything that can be derived from these secrets, on the copies that it wants to change. Table~\ref{tab:attacks} shows the results. The key separation closes the one successful attack. The other attacks raise an alert under both schedules, and there are no false alerts.
+
+\begin{table}[t]
+\centering\small
+\caption{Attacks in the middle of a session, 1,000 trials for each case, with the patched receiver. An earlier run with the published receiver gave the same counts for the first five cases.}
+\label{tab:attacks}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Published key schedule} & \multicolumn{2}{c}{One key per purpose} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Attack & Alerts & Undetected & Alerts & Undetected \\
+\midrule
+No attack & 0 & 0 & 0 & 0 \\
+Change without a key & 1,000 & 0 & 1,000 & 0 \\
+Rewrite a line of this session & 0 & 1,000 & 1,000 & 0 \\
+Rewrite a line of the last session & 1,000 & 0 & 1,000 & 0 \\
+Drop lines and reuse their numbers & 1,000 & 0 & 1,000 & 0 \\
+Rewrite the newest copy with its key & 1,000 & 0 & 1,000 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Changed symbols and changed copies}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\linewidth]{changed_symbols.pdf}
+\caption{Log lines read when symbols are changed or lost. Sessions of 10 lines, 3 copies, and 90 symbols; means of 2,000 sessions with 95\% intervals from four batches of 500.}
+\label{fig:changed}
+\end{figure}
+
+We change a fixed number of the 90 symbols of a session. A change is one flipped bit, a cut symbol, random bytes, a symbol of an older session, or an empty symbol, picked at random. One changed symbol is enough to stop the published receiver, and it stopped in all 2,000 sessions (Figure~\ref{fig:changed}). The patched receiver raised exactly one alert for each changed symbol. No slot was filled with wrong data in any session. The curve for changed symbols lies on the curve for lost symbols. The next clean session was read in full and without an alert in every case.
+
+An intruder without keys can also damage the buffer before it is sent. Table~\ref{tab:buffer} shows this case. The published receiver stops at the first bad copy. The patched receiver uses the other copies, and a line is lost only when all three copies are damaged.
+
+\begin{table}[t]
+\centering\small
+\caption{Damaged copies in the buffer of the sender, 2,000 sessions for each row.}
+\label{tab:buffer}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+Damaged copies, of 30 & Published: lines read & Patched: alerts per session & Patched: lines read \\
+\midrule
+1 & 51.7\% & 1 & 100.0\% \\
+3 & 26.0\% & 3 & $>$99.9\% \\
+6 & not run & 6 & 99.5\% \\
+15 & not run & 15 & 89.1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Loss}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{loss.pdf}
+\caption{Recovery under random loss. (a) Share of sessions in which every line comes back; bands are 95\% intervals from 4,000 sessions. (b) Fewest symbols per line, in steps of a tenth, that bring back every line in 99\% of the sessions, estimated from 2,000 sessions (500 for 300 lines and more).}
+\label{fig:loss}
+\end{figure}
+
+We compare the coding rules of VaultBox with four alternatives that send the same number of symbols: uniform degrees, which the VaultBox paper suggests for a few messages; the same symbols solved as a system of equations and not by peeling; the code applied to one copy of each line; and no code, where each line is sent $M/n$ times. For VaultBox coding we draw a new list of degrees in every session. Figure~\ref{fig:loss} and Table~\ref{tab:loss} show the results.
+
+\begin{table}[t]
+\centering\small
+\caption{Sessions in which every line comes back, for 10 lines and 90 symbols, 4,000 sessions for each entry.}
+\label{tab:loss}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Symbols lost & 0\% & 10\% & 25\% & 40\% & 50\% & 70\% \\
+\midrule
+VaultBox coding, 3 copies & 99.8\% & 99.5\% & 95.8\% & 77.0\% & 48.0\% & 2.3\% \\
+VaultBox coding, uniform degrees & 40.2\% & 23.8\% & 7.8\% & 1.6\% & 0.6\% & 0.0\% \\
+Same symbols, solved as equations & 100.0\% & 100.0\% & 100.0\% & 100.0\% & 99.8\% & 26.5\% \\
+Same code, 1 copy of each line & 100.0\% & 100.0\% & $>$99.9\% & 99.9\% & 99.3\% & 85.0\% \\
+No code, each line sent 9 times & 100.0\% & 100.0\% & 100.0\% & 99.8\% & 98.0\% & 67.7\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With 10 lines, every alternative except uniform degrees recovers more than VaultBox coding at every loss rate in the table. The code pays off when the session grows. At 25\% loss, VaultBox needs 7.4 symbols per line for 300 lines and 7.0 for 1,000 lines, and repetition needs 7.7 and 8.1. The code on one copy of each line needs 2.6 in both cases.
+
+The prototype itself does slightly better than our model at moderate loss, because its random generator always starts from the same seed. Every session then has the same degree list, and this list happens to be a good one. But the published receiver delivers a session only when all 30 slots are filled. This was the case in 98.6\% of 2,000 sessions at 25\% loss and in 45.0\% at 50\%.
+
+\subsection{Cost}
+A line of 30 characters gives an encrypted symbol of 112 bytes before and after the patch, plus the number of the symbol. The published prototype also sends the list of slots, which takes 25 bytes per symbol on average. Sending and reading a session of 30 slots takes 0.95~ms with the published library and 1.34~ms with the patch (medians of five runs of 3,000 sessions on a virtual machine with an Intel Core i5-8279U at 2.4~GHz). The difference comes from the keys of each symbol: without them, the patched library also takes 0.95~ms.
+
+\section{Choosing the Parameters}
+\label{sec:parameters}
+\paragraph{Copies.} Copies and the code protect against different things. Copies help when the buffer itself is damaged: with half of the 30 copies destroyed, the receiver still read 89.1\% of the lines, while a single copy would keep only half. For losses on the network, the copies cost more than they give, since the code must carry three times as many slots. A better use of the same bandwidth is to run the code over one copy of each line and to keep the other copies only in the buffer.
+
+\paragraph{Session size.} Small sessions gain nothing from the code over three copies. For 10 lines, plain repetition is simpler and recovers more. The code over one copy beats repetition when half of the symbols or more are lost.
+
+\paragraph{Degrees.} Uniform degrees work only for very few lines. With 9 symbols per line and 25\% loss, they brought back every line in 99.2\% of the sessions with 2 lines, against 86.5\% for the robust soliton distribution. With 5 lines the two are close (84.3\% and 87.2\%). With 20 lines, uniform degrees failed in all 4,000 sessions even without loss.
+
+\paragraph{Decoder.} Solving the symbols as equations recovers 99.8\% of the sessions at 50\% loss, where peeling recovers 48.0\%. For buffers of this size the extra work is small. The decoder described in the RaptorQ standard~\cite{raptorq} combines both methods for large blocks.
+
+\section{Related Work}
+\paragraph{Secure logging.} Schneier and Kelsey~\cite{schneierkelsey} protect the audit log of a machine that may be captured later, and Bellare and Yee~\cite{bellareyee} give a formal treatment of forward security for symmetric keys. Marson and Poettering~\cite{marson} build key sequences in which an auditor can jump to any position. Blass and Noubir~\cite{crash} treat logs that must survive a crash. PillarBox~\cite{pillarbox} sends a fixed buffer again and again, so that a line missing in one transmission can arrive with a later one; it has no code against loss inside one transmission. Other systems protect the log with trusted hardware or a separate device~\cite{custos,hardlog}. Nitro~\cite{nitro} is a recent forward-secure logger that runs inside the Linux kernel.
+
+\paragraph{Rateless codes.} Karp et al.~\cite{karp} analyze LT codes of finite length, and Hyyti\"a et al.~\cite{hyytia} derive good degree distributions for very short messages, which is the case of a small VaultBox session. Krohn et al.~\cite{krohn} verify symbols on the fly for receivers that share no key with the sender. In VaultBox both ends share a key, so one authentication code per symbol is enough. Falcon codes~\cite{falcon} hide the structure of the code from the attacker and drop symbols that fail their check. Our patch brings both properties to the prototype.
+
+\section{Limitations}
+\begin{itemize}[nosep]
+\item Losses and changes are simulated and independent. Real networks also lose data in bursts.
+\item Our tests show that the listed attacks are detected. They do not show that no other attack exists.
+\item After the takeover, the intruder can write false new lines under any key schedule. No scheme of this kind prevents that.
+\item The patch overwrites the variables that hold deleted keys. We did not check whether the compiler, the memory allocator, or the operating system keeps other copies.
+\item An attacker who changes or drops most symbols can still block a session. The receiver reports it.
+\item The patch changes the keys and the symbol format. Sender and receiver must both use it.
+\end{itemize}
+
+\section{Conclusion}
+VaultBox combines forward-secure keys with a rateless code. One session key for three purposes breaks the first part inside a running session, and three labeled keys repair it. A receiver that drops bad symbols keeps the second part alive when symbols are changed. The code itself is useful for long sessions. Short ones are better served by repetition, or by coding a single copy of each line.
+
+\section*{Availability}
+The patch, the test programs, the data, and a notebook that rebuilds the tables and figures are in the folder \texttt{extension} of \url{https://github.com/devharsh/VaultBox}.
+
+\setlength{\bibsep}{3pt plus 1pt}
+\small
+\bibliographystyle{plainnat}
+\bibliography{vaultbox-extension}
+\end{document}

@@ -1,0 +1,436 @@
+--- a/VaultBox/lib.cpp
++++ b/VaultBox/lib.cpp
+@@ -15,6 +15,31 @@
+     return num_ranDev;
+ }
+ 
++// Lines are mixed as blocks of one length: 4 bytes with the real length, the line, then zeros.
++static std::string packEntry(const std::string& entry, unsigned long longest) {
++    std::string block(4 + longest, 0);
++    for(int b = 0; b < 4; b++) { block[b] = (char)(entry.length() >> (8 * b)); }
++    return block.replace(4, entry.length(), entry);
++}
++
++static bool unpackEntry(const std::string& block, std::string& entry) {
++    unsigned long length = 0;
++    for(int b = 0; b < 4; b++) { length |= (unsigned long)(unsigned char)block[b] << (8 * b); }
++    if(length > block.length() - 4) { return false; }
++    entry = block.substr(4, length);
++    return true;
++}
++
++static void mixInto(std::string& target, const std::string& other) {
++    for(unsigned long q = 0; q < target.length(); q++) { target[q] ^= other[q]; }
++}
++
++// Keys of one message: encryption, initialization vector, and check, each from its own label and the message number.
++static CryptoPP::SecByteBlock messageKey(const CryptoPP::SecByteBlock& key, const std::string& purpose, unsigned long number) {
++    std::string digest = sessionKey(std::string((const char*)key.data(), key.size()), purpose + std::to_string(number));
++    return CryptoPP::SecByteBlock((const CryptoPP::byte*)digest.data(), digest.size());
++}
++
+ void sendVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
+                   std::vector<std::string>& vaultBox, std::vector<unsigned long>& indices,
+                   std::vector<vbSymbol>& symStore) {
+@@ -33,6 +58,11 @@
+ 
+     std::discrete_distribution<long> ranD(discreteD.begin(), discreteD.end());
+     std::default_random_engine e;
++
++    unsigned long longest = 0;
++    for(const std::string& entry: vaultBox) { longest = std::max(longest, (unsigned long)entry.length()); }
++    std::vector<std::string> blocks;
++    for(const std::string& entry: vaultBox) { blocks.push_back(packEntry(entry, longest)); }
+ 
+ 
+     for(int i = 0; i < symSize; i++) {
+@@ -56,7 +86,7 @@
+         fisherYatesShuffle(indices);
+ 
+         vbSymbol cur_symbol;
+-        cur_symbol.data= vaultBox[indices[0]];
++        cur_symbol.data = blocks[indices[0]];
+         cur_symbol.indices.push_back(indices[0]);
+ 
+         if(logEnable) {
+@@ -67,21 +97,19 @@
+         if(degree > 0) {
+             for(unsigned long j = 1; j <= degree; j++) {
+                 cur_symbol.indices.push_back(indices[j]);
+-                long* newd1 = reinterpret_cast<long*>(&cur_symbol.data[0]);
+-                long* newd2 = reinterpret_cast<long*>(&vaultBox[indices[j]][0]);
+                 if(logEnable) { std::cout << indices[j] << ", "; }
+-                for(unsigned long q = 0; q < cur_symbol.data.length() / 8; q += 4)
+-                {
+-                    newd1[q] = newd1[q] ^ newd2[q];
+-                    newd1[q+1] = newd1[q+1] ^ newd2[q+1];
+-                    newd1[q+2] = newd1[q+2] ^ newd2[q+2];
+-                    newd1[q+3] = newd1[q+3] ^ newd2[q+3];
+-                }
++                mixInto(cur_symbol.data, blocks[indices[j]]);
+             }
+         }
+ 
+         if(logEnable) { std::cout << "\n"; }
+-        cur_symbol.data = encryptAlert(ekey, iv, akey, cur_symbol.data);
++        // the neighbor list travels inside the encrypted part, one bit per entry, so that nobody can read or change it
++        std::string neighbors((maxAlerts + 7) / 8, 0);
++        for(int n: cur_symbol.indices) { neighbors[n / 8] |= (char)(1 << (n % 8)); }
++        cur_symbol.indices.clear();
++        cur_symbol.number = i;
++        cur_symbol.data = encryptAlert(messageKey(ekey, "message encryption ", i), messageKey(iv, "message vector ", i),
++                                       messageKey(akey, "message check ", i), neighbors + cur_symbol.data);
+         symStore.push_back(cur_symbol);
+     }
+ }
+@@ -223,64 +251,71 @@
+     return cipher;
+ }
+ 
+-void readVaultBox(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey,
+-                  std::vector<std::string>& vaultBox, std::vector<vbSymbol>& symStore) {
++vbReport readVaultBox(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey,
++                      std::vector<std::string>& vaultBox, std::vector<vbSymbol>& symStore) {
++    vbReport report;
++    const unsigned long listSize = (maxAlerts + 7) / 8;
+     std::vector<std::string> bufferSymbols;
+-    std::vector<int> degreeSymbols;
+     std::vector< std::vector<int> > indexSymbols;
+-    std::vector<int> doneSymbols;
+ 
+     for(unsigned long numSym = 0; numSym < symStore.size(); numSym++) {
+-        vbSymbol cur_sym = symStore[numSym];
+-
+-        bufferSymbols.push_back(decryptAlert(ekey, iv, akey, cur_sym.data));
+-        int degree = cur_sym.indices.size() - 1;
+-        degreeSymbols.push_back(degree);
+-        if(logEnable) { std::cout << degree << "\t"; }
+-
+-        std::vector<int> degreeInsertion;
+-        for(int j=0; j<=degree; j++) {
+-            degreeInsertion.push_back(cur_sym.indices[j]);
+-            if(logEnable) { std::cout << cur_sym.indices[j] << ", "; }
+-        }
+-        sort(degreeInsertion.begin(), degreeInsertion.end());
+-        indexSymbols.push_back(degreeInsertion);
+-        if(logEnable) { std::cout << "\n"; }
+-    }
+-
+-    unsigned long haltExit = 0;
+-    while(!degreeSymbols.empty()) {
+-        for(int k=0; k<degreeSymbols.size(); k++){
+-            if(degreeSymbols[k] == 0) {
+-                vaultBox[indexSymbols[k][0]] = bufferSymbols[k];
+-                doneSymbols.push_back(indexSymbols[k][0]);
+-                bufferSymbols.erase(bufferSymbols.begin() + k);
+-                degreeSymbols.erase(degreeSymbols.begin() + k);
+-                indexSymbols.erase(indexSymbols.begin() + k);
+-            } else if(degreeSymbols[k] > 0) {
+-                if(haltExit > (symSize * 100)) {
+-                    std::cout << "\nExiting..Not enough symbols to decode successfully!!\n";
+-                    exit(0);
+-                }
+-                std::vector<int>::iterator it;
+-                for(int f: doneSymbols) {
+-                    it = std::find(indexSymbols[k].begin(), indexSymbols[k].end(), f);
+-                    if(it != indexSymbols[k].end()) {
+-                        for (int p = 0; p < bufferSymbols[k].length(); p++) {
+-                            bufferSymbols[k][p] = (bufferSymbols[k][p] ^ vaultBox[f][p]);
+-                        }
+-                        indexSymbols[k].erase(it);
+-                        degreeSymbols[k]--;
+-                    }
+-                }
+-                haltExit++;
+-            } else if(degreeSymbols[k] < 0) {
+-                bufferSymbols.erase(bufferSymbols.begin() + k);
+-                degreeSymbols.erase(degreeSymbols.begin() + k);
+-                indexSymbols.erase(indexSymbols.begin() + k);
++        std::string plain;
++        bool good = true;
++        const unsigned long number = symStore[numSym].number;
++        try {
++            plain = decryptAlert(messageKey(ekey, "message encryption ", number), messageKey(iv, "message vector ", number),
++                                 messageKey(akey, "message check ", number), symStore[numSym].data);
++        }
++        catch(const CryptoPP::Exception&) { good = false; }
++        if(good && plain.length() < listSize + 4) { good = false; }
++        if(good && !bufferSymbols.empty() && plain.length() != listSize + bufferSymbols[0].length()) { good = false; }
++        if(!good) {
++            // as in Algorithm 3: send an alert, leave the message out, and go on with the next one
++            std::cout << "Alert: message " << numSym << " was changed or damaged" << "\n";
++            report.rejected++;
++            continue;
++        }
++
++        std::vector<int> neighbors;
++        for(int n = 0; n < maxAlerts; n++) { if(plain[n / 8] >> (n % 8) & 1) { neighbors.push_back(n); } }
++        if(logEnable) {
++            std::cout << (int)neighbors.size() - 1 << "\t";
++            for(int n: neighbors) { std::cout << n << ", "; }
++            std::cout << "\n";
++        }
++        indexSymbols.push_back(neighbors);
++        bufferSymbols.push_back(plain.substr(listSize));
++    }
++
++    // decode until a full round brings nothing new
++    std::vector<std::string> blocks(maxAlerts);
++    std::vector<bool> known(maxAlerts, false);
++    for(bool progress = true; progress; ) {
++        progress = false;
++        for(unsigned long k = 0; k < bufferSymbols.size(); k++) {
++            std::vector<int> open;
++            for(int n: indexSymbols[k]) {
++                if(known[n]) { mixInto(bufferSymbols[k], blocks[n]); }
++                else { open.push_back(n); }
+             }
+-        }
+-    }
++            indexSymbols[k] = open;
++            if(open.size() == 1) {
++                blocks[open[0]] = bufferSymbols[k];
++                known[open[0]] = true;
++                indexSymbols[k].clear();
++                progress = true;
++            }
++        }
++    }
++
++    for(int n = 0; n < maxAlerts; n++) {
++        vaultBox[n].clear();
++        if(!known[n] || !unpackEntry(blocks[n], vaultBox[n])) { report.missing.push_back(n); }
++    }
++    if(!report.missing.empty()) {
++        std::cout << "Missing: " << report.missing.size() << " of " << maxAlerts << " entries, not enough messages" << "\n";
++    }
++    return report;
+ }
+ 
+ std::string decryptAlert(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv,
+@@ -306,18 +341,30 @@
+     return recover;
+ }
+ 
+-void decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
++vbReport decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
+                      unsigned long idxCnt, unsigned long& prevSeq, std::string &prevAlert,
+                      std::vector<std::string>& vaultBox, std::vector<unsigned long>& indexes,
+                      std::vector<CryptoPP::SecByteBlock>& ekeyMaster,
+                      std::vector<CryptoPP::SecByteBlock>& akeyMaster) {
++    vbReport report;
++    bool first = true;
+     for (unsigned long i=0; i<maxAlerts; i++) {
+         if(i < idxCnt) {
+             forwardKeygen(ekey, ekeyMaster[indexes[i]], akeyMaster[indexes[i]]);
+             ekey = ekeyMaster[indexes[i]];
+         }
+ 
+-        std::string recover = decryptAlert(ekeyMaster[indexes[i]], iv, akeyMaster[indexes[i]], vaultBox[indexes[i]]);
++        if(ekeyMaster[indexes[i]].empty()) { continue; }                                // this slot never held a line
++        if(vaultBox[indexes[i]].empty()) { report.missing.push_back(indexes[i]); continue; }
++
++        std::string recover;
++        try { recover = decryptAlert(ekeyMaster[indexes[i]], iv, akeyMaster[indexes[i]], vaultBox[indexes[i]]); }
++        catch(const CryptoPP::Exception&) {
++            std::cout << "Alert: the line in slot " << indexes[i] << " was changed" << "\n";
++            report.rejected++;
++            vaultBox[indexes[i]].clear();
++            continue;
++        }
+ 
+         if(logEnable) {
+             PrintKeyAndIV(ekey, iv, akey);
+@@ -333,11 +380,12 @@
+         }
+ 
+         if(i < idxCnt) {
+-            if(i == 0) { prevAlert.assign(recover); }
+-            sequenceChecker(recover, prevAlert, prevSeq);
++            if(first) { prevAlert.assign(recover); first = false; }
++            if(!sequenceChecker(recover, prevAlert, prevSeq)) { report.sequence++; }
+             vaultBox[indexes[i]] = recover;
+         }
+     }
++    return report;
+ }
+ 
+ void PrintKeyAndIV(CryptoPP::SecByteBlock& ekey,
+@@ -363,20 +411,25 @@
+     std::cout << "\n";
+ }
+ 
+-void sequenceChecker(std::string recover, std::string& prevAlert, unsigned long& prevSeq) {
++bool sequenceChecker(std::string recover, std::string& prevAlert, unsigned long& prevSeq) {
+     std::string::size_type pos = recover.find(delimiter);
+-    unsigned long nextSeq = std::stoul(recover.substr(0, pos), nullptr, 0);
+-
++    unsigned long nextSeq = 0;
++    try { nextSeq = std::stoul(recover.substr(0, pos), nullptr, 10); }
++    catch(const std::exception&) { std::cout << "Alert: a line has no sequence number" << "\n"; return false; }
++
++    bool good = true;
+     if(nextSeq - prevSeq == 1) {}
+-    else if(nextSeq - prevSeq == 0) { identityChecker(recover, prevAlert); }
+-    else { std::cout << prevSeq << "\t" << nextSeq << "\t" << "missing sequence" << "\n"; }
++    else if(nextSeq - prevSeq == 0) { good = identityChecker(recover, prevAlert); }
++    else { std::cout << prevSeq << "\t" << nextSeq << "\t" << "missing sequence" << "\n"; good = false; }
+ 
+     prevSeq = nextSeq;
+     prevAlert.assign(recover);
+-}
+-
+-void identityChecker(std::string const& nextAlert, std::string const& prevAlert) {
+-    if(prevAlert.compare(nextAlert) != 0) { std::cout << "Error: Alert mismatch!!" << "\n"; }
++    return good;
++}
++
++bool identityChecker(std::string const& nextAlert, std::string const& prevAlert) {
++    if(prevAlert.compare(nextAlert) != 0) { std::cout << "Error: Alert mismatch!!" << "\n"; return false; }
++    return true;
+ }
+ 
+ void decryptChaChaPoly(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBlock& iv, unsigned long idxCnt,
+@@ -467,6 +520,16 @@
+         int j = i + std::rand() % (indices.size() - i);
+         std::swap(indices[i], indices[j]);
+     }
++}
++
++// One key per purpose, derived from the session key: "lines", "symbols", "next".
++std::string sessionKey(const std::string& key, const std::string& purpose) {
++    CryptoPP::SHA256 hash;
++    std::string digest(CryptoPP::SHA256::DIGESTSIZE, 0), input = key + "|" + purpose;
++    hash.Update((const CryptoPP::byte*)input.data(), input.size());
++    hash.Final((CryptoPP::byte*)&digest[0]);
++    CryptoPP::SecureWipeArray(&input[0], input.size());
++    return digest.substr(0, 16);
+ }
+ 
+ std::vector<double> ideal_distribution(int n) {
+--- a/VaultBox/lib.hpp
++++ b/VaultBox/lib.hpp
+@@ -40,8 +40,16 @@
+ #define logEnable true
+ 
+ struct vbSymbol {
+-    std::vector<int> indices;
++    std::vector<int> indices;     // used while mixing, empty once the symbol is encrypted
+     std::string data;
++    unsigned long number = 0;     // position in the session, sent in the clear, part of every key of the message
++};
++
++// What the receiver found: failed checks, slots with nothing to read, and wrong sequence numbers.
++struct vbReport {
++    unsigned long rejected = 0;
++    std::vector<unsigned long> missing;
++    unsigned long sequence = 0;
+ };
+ 
+ unsigned int shuffleIndexes(std::vector<unsigned long>& indexes);
+@@ -62,13 +70,13 @@
+ 
+ std::string encryptAES_GCM_AEAD(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBlock& iv, std::string const& pt_msg);
+ 
+-void readVaultBox(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey,
++vbReport readVaultBox(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey,
+                   std::vector<std::string>& vaultBox, std::vector<vbSymbol>& symStore);
+ 
+ std::string decryptAlert(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv,
+                          CryptoPP::SecByteBlock akey, std::string pt_msg);
+ 
+-void decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
++vbReport decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
+                      unsigned long idxCnt, unsigned long& prevSeq, std::string& prevAlert,
+                      std::vector<std::string>& vaultBox, std::vector<unsigned long>& indexes,
+                      std::vector<CryptoPP::SecByteBlock>& ekeyMaster,
+@@ -76,9 +84,9 @@
+ 
+ void PrintKeyAndIV(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey);
+ 
+-void sequenceChecker(std::string recover, std::string& prevAlert, unsigned long& prevSeq);
++bool sequenceChecker(std::string recover, std::string& prevAlert, unsigned long& prevSeq);
+ 
+-void identityChecker(std::string const& nextAlert, std::string const& prevAlert);
++bool identityChecker(std::string const& nextAlert, std::string const& prevAlert);
+ 
+ void decryptChaChaPoly(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBlock& iv, unsigned long idxCnt,
+                        std::vector<std::string>& vaultBox, std::vector<unsigned long>& indexes);
+@@ -90,6 +98,8 @@
+ 
+ void fisherYatesShuffle(std::vector<unsigned long>& indices);
+ 
++std::string sessionKey(const std::string& key, const std::string& purpose);
++
+ std::vector<double> ideal_distribution(int n);
+ 
+ std::vector<double> robust_distribution(int n);
+--- a/VaultBox/test.cpp
++++ b/VaultBox/test.cpp
+@@ -22,7 +22,6 @@
+         unsigned long prevSeq = 0;
+         
+         // COMMON global variables
+-        std::string password = "Super secret password";
+         std::string pass_c = "FEDCBA9876543210";
+         
+         
+@@ -43,8 +42,15 @@
+             
+             unsigned int num_ranDev = shuffleIndexes(indexes);
+             CryptoPP::SecByteBlock ekey(16), iv(16), akey(16);
+-            DeriveKeyAndIV(password, "authenticated encryption example", 100,
++            // derive one key per purpose, then delete the session key before the first line is written
++            std::string lineSeed  = sessionKey(pass_c, "lines");
++            std::string symbolKey = sessionKey(pass_c, "symbols");
++            std::string nextKey   = sessionKey(pass_c, "next");
++            CryptoPP::SecureWipeArray(&pass_c[0], pass_c.size());
++            pass_c = nextKey;
++            DeriveKeyAndIV(lineSeed, "authenticated encryption example", 100,
+                            ekey, ekey.size(), iv, iv.size(), akey, akey.size());
++            CryptoPP::SecureWipeArray(&lineSeed[0], lineSeed.size());
+             
+             
+             // RECEIVER session variables
+@@ -103,7 +109,7 @@
+                 std::cout << "\n";
+             }
+             
+-            CryptoPP::SecByteBlock key_c(reinterpret_cast<const CryptoPP::byte*>(pass_c.data()), pass_c.size());
++            CryptoPP::SecByteBlock key_c(reinterpret_cast<const CryptoPP::byte*>(symbolKey.data()), symbolKey.size());
+             sendVaultBox(key_c, key_c, key_c, vaultBox, indices, symStore);
+             
+             
+@@ -122,7 +128,7 @@
+                 }
+             }
+             
+-            readVaultBox(key_c, key_c, key_c, r_vaultBox, symStore);
++            vbReport received = readVaultBox(key_c, key_c, key_c, r_vaultBox, symStore);
+             
+             if(logEnable) {
+                 std::cout << "\n";
+@@ -137,18 +143,11 @@
+             //decryptAES_GCM_AEAD(ekey, iv, idxCnt);
+             //decryptChaChaPoly(ekey, iv, idxCnt);
+             
+-            decryptVaultBox(ekey2, iv2, akey2, indexCount, prevSeq, prevAlert,
+-                            r_vaultBox, r_indexes, ekeyMaster, akeyMaster);
+-            
+-            
+-            // Forward-secure XOR key
+-            CryptoPP::SHA256 hash;
+-            hash.Update((const CryptoPP::byte*)pass_c.data(), pass_c.size());
+-            pass_c.resize(hash.DigestSize());
+-            hash.Final((CryptoPP::byte*)&pass_c[0]);
+-            //pass_c = pass_c.substr(0, pass_c.length()/2);
+-	    pass_c.resize(pass_c.length()/2);
+-            password = pass_c;
++            vbReport checked = decryptVaultBox(ekey2, iv2, akey2, indexCount, prevSeq, prevAlert,
++                                               r_vaultBox, r_indexes, ekeyMaster, akeyMaster);
++            std::cout << "Session " << isession + 1 << ": " << received.rejected << " messages rejected, "
++                      << received.missing.size() << " entries missing, " << checked.rejected << " lines changed, "
++                      << checked.sequence << " sequence alerts" << "\n";
+         }
+         
+         return 0;

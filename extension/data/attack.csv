@@ -1,0 +1,13 @@
+schedule,attack,trials,key_found,alert_raised,intrusion_line_gone,undetected
+session key kept until sending,no attack,1000,0,0,0,0
+session key kept until sending,change without a key,1000,0,1000,0,0
+session key kept until sending,rewrite a line of this session,1000,1000,0,1000,1000
+session key kept until sending,rewrite a line of the last session,1000,0,1000,0,0
+session key kept until sending,drop lines and reuse their numbers,1000,0,1000,0,0
+session key kept until sending,rewrite the newest copy with its key,1000,1000,1000,0,0
+one key per purpose,no attack,1000,0,0,0,0
+one key per purpose,change without a key,1000,0,1000,0,0
+one key per purpose,rewrite a line of this session,1000,0,1000,0,0
+one key per purpose,rewrite a line of the last session,1000,0,1000,0,0
+one key per purpose,drop lines and reuse their numbers,1000,0,1000,0,0
+one key per purpose,rewrite the newest copy with its key,1000,1000,1000,0,0
