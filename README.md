@@ -7,7 +7,7 @@ Debug output is off by default, because it prints the keys and the plain log lin
 
 ## Release 2.0.0 (December 28, 2026)
 
-Release 2.0.0 changes the keys and the symbol format. The reasons, the tests, and a draft paper are in [extension](extension/README.md).
+Release 2.0.0 (commit `c18963c`) changes the keys and the symbol format. The reasons, the tests, and a draft paper are in [extension](extension/README.md).
 
 - **Update sender and receiver together.** A new receiver cannot read data from an old sender, and an old receiver cannot read data from a new sender.
 - **Change your own key handling too.** The calling program sets the session keys. Call `sessionKey()` once for each purpose at the start of a session and delete the session key before you store the first line, as [test.cpp](VaultBox/test.cpp) does. A program that keeps the session key in memory until the buffer is sent is still open to the attack described in the extension.
@@ -29,14 +29,14 @@ VaultBox is available from a custom vcpkg registry. The package was tested on Li
     {
       "kind": "git",
       "repository": "https://github.com/devharsh/vcpkg-registry",
-      "baseline": "REGISTRY_COMMIT",
+      "baseline": "83e513c38f84399b28d61d7d77d220d34083637f",
       "packages": ["vaultbox"]
     }
   ]
 }
 ```
 
-Replace `VCPKG_COMMIT` with a commit of your vcpkg copy (`git -C "$VCPKG_ROOT" rev-parse HEAD`), and `REGISTRY_COMMIT` with the newest commit of the registry (`git ls-remote https://github.com/devharsh/vcpkg-registry HEAD`).
+Replace `VCPKG_COMMIT` with a commit of your vcpkg copy (`git -C "$VCPKG_ROOT" rev-parse HEAD`). The second baseline is the registry commit with release 2.0.0.
 
 Declare the dependency in `vcpkg.json`:
 
