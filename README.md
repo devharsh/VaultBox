@@ -3,6 +3,16 @@
 ## Compilation
     g++ -I/usr/local/include -L/usr/local/lib test.cpp lib.cpp -lcryptopp
 
+## Change of keys and symbol format (December 28, 2026)
+
+The code in this branch differs from release 1.0.0. The reasons, the tests, and a draft paper are in [extension](extension/README.md).
+
+- **Update sender and receiver together.** A new receiver cannot read data from an old sender, and an old receiver cannot read data from a new sender.
+- **Change your own key handling too.** The calling program sets the session keys. Call `sessionKey()` once for each purpose at the start of a session and delete the session key before you store the first line, as [test.cpp](VaultBox/test.cpp) does. A program that keeps the session key in memory until the buffer is sent is still open to the attack described in the extension.
+- **Read the results.** `readVaultBox()` and `decryptVaultBox()` now return a `vbReport` with the number of rejected symbols or lines, the missing slots, and the sequence alerts. A changed symbol raises an alert, and decoding goes on without it.
+
+The vcpkg package below is still release 1.0.0 with the old code.
+
 ## Installation via vcpkg
 
 VaultBox is available from a custom vcpkg registry. Add a `vcpkg-configuration.json` next to your project's `vcpkg.json`:
@@ -88,7 +98,29 @@ The outer layer key for symbols, $K_S$, is forward-securely updated with a hash 
 
 ![KeyEvolution](images/KeyEvolution.png)
 
-### Forward-secure Key Generation
+The text and the figure above describe the schedule of the paper and of release 1.0.0. There, $K_S$ stays in memory until the symbols are sent. The code in this branch derives one key per purpose and deletes $K_S$ before the first message is stored.
+
+### Key Generation in This Branch
+
+    For every session
+        K_line <- Hash(K_S | "lines")
+        K_symbol <- Hash(K_S | "symbols")
+        K_next <- Hash(K_S | "next")
+        Delete K_S
+        K_M <- KeyGen(K_line); Delete K_line
+        For every message M
+            K_M <- Hash(K_M)
+            k_{ENC}, k_{HMAC} <- K_M     {inner layer key}
+            M_{AE} <- AuthEnc(M, k_{ENC}, k_{HMAC})
+        End For
+        For every symbol S with number i
+            k_{ENC}, iv, k_{HMAC} <- K_symbol, i     {outer layer keys, one label each}
+            S_{AE} <- AuthEnc(S, k_{ENC}, k_{HMAC})
+        End For
+        K_S <- K_next
+    End For
+
+### Key Generation in the Paper and in Release 1.0.0
 
     For every session
         K_S <- Hash(K_S)

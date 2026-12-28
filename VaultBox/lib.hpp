@@ -40,8 +40,16 @@
 #define logEnable true
 
 struct vbSymbol {
-    std::vector<int> indices;
+    std::vector<int> indices;     // used while mixing, empty once the symbol is encrypted
     std::string data;
+    unsigned long number = 0;     // position in the session, sent in the clear, part of every key of the message
+};
+
+// What the receiver found: failed checks, slots with nothing to read, and wrong sequence numbers.
+struct vbReport {
+    unsigned long rejected = 0;
+    std::vector<unsigned long> missing;
+    unsigned long sequence = 0;
 };
 
 unsigned int shuffleIndexes(std::vector<unsigned long>& indexes);
@@ -62,13 +70,13 @@ std::string encryptChaChaPoly(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBloc
 
 std::string encryptAES_GCM_AEAD(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBlock& iv, std::string const& pt_msg);
 
-void readVaultBox(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey,
+vbReport readVaultBox(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey,
                   std::vector<std::string>& vaultBox, std::vector<vbSymbol>& symStore);
 
 std::string decryptAlert(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv,
                          CryptoPP::SecByteBlock akey, std::string pt_msg);
 
-void decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
+vbReport decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, CryptoPP::SecByteBlock akey,
                      unsigned long idxCnt, unsigned long& prevSeq, std::string& prevAlert,
                      std::vector<std::string>& vaultBox, std::vector<unsigned long>& indexes,
                      std::vector<CryptoPP::SecByteBlock>& ekeyMaster,
@@ -76,9 +84,9 @@ void decryptVaultBox(CryptoPP::SecByteBlock ekey, CryptoPP::SecByteBlock iv, Cry
 
 void PrintKeyAndIV(CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& iv, CryptoPP::SecByteBlock& akey);
 
-void sequenceChecker(std::string recover, std::string& prevAlert, unsigned long& prevSeq);
+bool sequenceChecker(std::string recover, std::string& prevAlert, unsigned long& prevSeq);
 
-void identityChecker(std::string const& nextAlert, std::string const& prevAlert);
+bool identityChecker(std::string const& nextAlert, std::string const& prevAlert);
 
 void decryptChaChaPoly(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBlock& iv, unsigned long idxCnt,
                        std::vector<std::string>& vaultBox, std::vector<unsigned long>& indexes);
@@ -89,6 +97,8 @@ void decryptAES_GCM_AEAD(CryptoPP::SecByteBlock& key, CryptoPP::SecByteBlock& iv
 void forwardKeygen(CryptoPP::SecByteBlock genkey, CryptoPP::SecByteBlock& ekey, CryptoPP::SecByteBlock& akey);
 
 void fisherYatesShuffle(std::vector<unsigned long>& indices);
+
+std::string sessionKey(const std::string& key, const std::string& purpose);
 
 std::vector<double> ideal_distribution(int n);
 

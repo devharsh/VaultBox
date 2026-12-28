@@ -6,7 +6,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"; runs="${1:-100}"; cxx="${CXX:-g++}"
 work="$(mktemp -d)"; mkdir "$work/published" "$work/patched"
 cp -R "$repo/VaultBox" "$work/published/"; cp -R "$repo/VaultBox" "$work/patched/"
-if ! grep -q "struct vbReport" "$work/patched/VaultBox/lib.hpp"; then (cd "$work/patched" && patch -s -p1 < "$here/../patch/vaultbox_fixes.patch"); fi
+# The library contains the patch since December 28, 2026, so the published code is made by taking the patch out again.
+fixes="$here/../patch/vaultbox_fixes.patch"
+if grep -q "struct vbReport" "$repo/VaultBox/lib.hpp"; then (cd "$work/published" && patch -s -R -p1 < "$fixes"); else (cd "$work/patched" && patch -s -p1 < "$fixes"); fi
 for v in published patched; do                     # logging off; the published reader calls exit(0) when decoding fails, a test needs an exception
     perl -pi -e 's/#define logEnable true/#define logEnable false/; s/#include <random>/#include <random>\n#include <stdexcept>/' "$work/$v/VaultBox/lib.hpp"
     perl -pi -e 's/^(\s*)exit\(0\);/$1throw std::runtime_error("not enough symbols");/' "$work/$v/VaultBox/lib.cpp"

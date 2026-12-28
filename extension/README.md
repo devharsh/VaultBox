@@ -1,6 +1,6 @@
 # VaultBox extension
 
-This folder extends the VaultBox paper ([SciSec 2023](https://doi.org/10.1007/978-3-031-45933-7_24)). It holds a draft paper, a patch for the library, the test programs, and the data. The draft has not been peer reviewed.
+This folder extends the VaultBox paper ([SciSec 2023](https://doi.org/10.1007/978-3-031-45933-7_24)). It holds a draft paper, the patch for the library, the test programs, and the data. The draft has not been peer reviewed.
 
 ## Main results
 
@@ -19,19 +19,19 @@ This folder extends the VaultBox paper ([SciSec 2023](https://doi.org/10.1007/97
 | `data/` | Results of the tests |
 | `analysis.ipynb` | Rebuilds the tables and Figures 2 and 3 from `data/` |
 
-## Apply the patch
+## The patch
 
-The library in `VaultBox/` is not changed yet. Run this in the root folder of the repository:
+The library in `VaultBox/` contains the patch since December 28, 2026. In the paper and in the list above, the published code is commit `b8c4012`. To get it back in your copy, take the patch out in the root folder of the repository:
 
-    patch -p1 < extension/patch/vaultbox_fixes.patch
+    patch -R -p1 < extension/patch/vaultbox_fixes.patch
 
-The patch changes the keys and the symbol format. Sender and receiver must both use it, and a patched receiver cannot read data from an unpatched sender.
+The patch changes the keys and the symbol format. Sender and receiver must both use it, and a patched receiver cannot read data from an unpatched sender. The calling program must also derive one key per purpose with `sessionKey()`, as `VaultBox/test.cpp` does.
 
 ## Repeat the tests
 
     extension/tests/reproduce.sh 100
 
-The script works on copies in a temporary folder and does not change the library. It needs bash, perl, patch, a C++17 compiler, and Crypto++. The number is the count of sessions for each case.
+The script makes the published and the patched library in a temporary folder, runs the tests with both, and does not change the library. It needs bash, perl, patch, a C++17 compiler, and Crypto++. The number is the count of sessions for each case.
 
 ## Build the paper
 

@@ -22,7 +22,6 @@ int main() {
         unsigned long prevSeq = 0;
         
         // COMMON global variables
-        std::string password = "Super secret password";
         std::string pass_c = "FEDCBA9876543210";
         
         
@@ -43,8 +42,15 @@ int main() {
             
             unsigned int num_ranDev = shuffleIndexes(indexes);
             CryptoPP::SecByteBlock ekey(16), iv(16), akey(16);
-            DeriveKeyAndIV(password, "authenticated encryption example", 100,
+            // derive one key per purpose, then delete the session key before the first line is written
+            std::string lineSeed  = sessionKey(pass_c, "lines");
+            std::string symbolKey = sessionKey(pass_c, "symbols");
+            std::string nextKey   = sessionKey(pass_c, "next");
+            CryptoPP::SecureWipeArray(&pass_c[0], pass_c.size());
+            pass_c = nextKey;
+            DeriveKeyAndIV(lineSeed, "authenticated encryption example", 100,
                            ekey, ekey.size(), iv, iv.size(), akey, akey.size());
+            CryptoPP::SecureWipeArray(&lineSeed[0], lineSeed.size());
             
             
             // RECEIVER session variables
@@ -103,7 +109,7 @@ int main() {
                 std::cout << "\n";
             }
             
-            CryptoPP::SecByteBlock key_c(reinterpret_cast<const CryptoPP::byte*>(pass_c.data()), pass_c.size());
+            CryptoPP::SecByteBlock key_c(reinterpret_cast<const CryptoPP::byte*>(symbolKey.data()), symbolKey.size());
             sendVaultBox(key_c, key_c, key_c, vaultBox, indices, symStore);
             
             
@@ -122,7 +128,7 @@ int main() {
                 }
             }
             
-            readVaultBox(key_c, key_c, key_c, r_vaultBox, symStore);
+            vbReport received = readVaultBox(key_c, key_c, key_c, r_vaultBox, symStore);
             
             if(logEnable) {
                 std::cout << "\n";
@@ -137,18 +143,11 @@ int main() {
             //decryptAES_GCM_AEAD(ekey, iv, idxCnt);
             //decryptChaChaPoly(ekey, iv, idxCnt);
             
-            decryptVaultBox(ekey2, iv2, akey2, indexCount, prevSeq, prevAlert,
-                            r_vaultBox, r_indexes, ekeyMaster, akeyMaster);
-            
-            
-            // Forward-secure XOR key
-            CryptoPP::SHA256 hash;
-            hash.Update((const CryptoPP::byte*)pass_c.data(), pass_c.size());
-            pass_c.resize(hash.DigestSize());
-            hash.Final((CryptoPP::byte*)&pass_c[0]);
-            //pass_c = pass_c.substr(0, pass_c.length()/2);
-	    pass_c.resize(pass_c.length()/2);
-            password = pass_c;
+            vbReport checked = decryptVaultBox(ekey2, iv2, akey2, indexCount, prevSeq, prevAlert,
+                                               r_vaultBox, r_indexes, ekeyMaster, akeyMaster);
+            std::cout << "Session " << isession + 1 << ": " << received.rejected << " messages rejected, "
+                      << received.missing.size() << " entries missing, " << checked.rejected << " lines changed, "
+                      << checked.sequence << " sequence alerts" << "\n";
         }
         
         return 0;
